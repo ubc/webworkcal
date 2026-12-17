@@ -31,7 +31,7 @@ Installation
 
 Configuration
 -------------
-All configuration is through environment variables.
+All configuration is through environment variables. The program sets the MySQL session `time_zone` to UTC itself, so the database server's time zone does not matter.
 
 | Variable | Required | Default |
 |---|---|---|
@@ -39,7 +39,6 @@ All configuration is through environment variables.
 | `DB_HOST`, `DB_USER`, `DB_NAME` | yes | |
 | `DB_PASSWORD` | no | empty |
 | `DB_PORT` | no | `3306` |
-| `TIMEZONE` | no | `America/Vancouver` (the timezone of the dates stored in the database) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | yes | `/app/service-account.json` in the image |
 
 Docker

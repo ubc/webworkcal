@@ -13,9 +13,16 @@ import (
 
 const mysqlDateTime = "2006-01-02 15:04:05"
 
+// parseDBDate reads a DATETIME returned by assignment_due(). The connection
+// sets time_zone to +00:00, so FROM_UNIXTIME yields UTC wall time and reading it
+// as UTC gives the exact instant. That keeps the result independent of the
+// database server's time_zone and of any bundled tz data.
+func parseDBDate(s string) (time.Time, error) {
+	return time.ParseInLocation(mysqlDateTime, s, time.UTC)
+}
+
 // FetchAssignments calls the assignment_due() stored procedure and returns the
-// assignments that fall inside the listing window. Dates from the database carry
-// no timezone, so they are interpreted in cfg.Location.
+// assignments that fall inside the listing window.
 func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignment, error) {
 	dsn := mysql.NewConfig()
 	dsn.User = cfg.DBUser
@@ -24,6 +31,8 @@ func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignm
 	dsn.Addr = net.JoinHostPort(cfg.DBHost, cfg.DBPort)
 	dsn.DBName = cfg.DBName
 	dsn.Timeout = 15 * time.Second
+	// have FROM_UNIXTIME in assignment_due() return UTC (see parseDBDate)
+	dsn.Params = map[string]string{"time_zone": "'+00:00'"}
 
 	db, err := sql.Open("mysql", dsn.FormatDSN())
 	if err != nil {
@@ -49,8 +58,8 @@ func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignm
 		if !open.Valid || !due.Valid {
 			continue
 		}
-		openT, err1 := time.ParseInLocation(mysqlDateTime, open.String, cfg.Location)
-		dueT, err2 := time.ParseInLocation(mysqlDateTime, due.String, cfg.Location)
+		openT, err1 := parseDBDate(open.String)
+		dueT, err2 := parseDBDate(due.String)
 		if err1 != nil || err2 != nil {
 			log.Printf("Warning: invalid open (%s) or due (%s) date. Skipped %s assignment.", open.String, due.String, setID)
 			continue

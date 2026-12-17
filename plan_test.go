@@ -17,11 +17,14 @@ func mustLoc(name string) *time.Location {
 
 func TestSplitCourseID(t *testing.T) {
 	cases := map[string]string{
-		"25-Math100-hw1": "Math100-hw1",
-		"Math100-hw1":    "Math100-hw1",
-		"Math-100-hw1":   "Math-100-hw1",
-		"25":             "25",
-		"":               "",
+		"25-Math100-hw1":         "Math100-hw1",
+		"298-MATH_V_100_101-WW1": "MATH_V_100_101-WW1",
+		"MATH_V_100_101-WW1":     "MATH_V_100_101-WW1",
+		"Office hours":           "Office hours",
+		"Math100-hw1":            "Math100-hw1",
+		"Math-100-hw1":           "Math-100-hw1",
+		"25":                     "25",
+		"":                       "",
 	}
 	for in, want := range cases {
 		if got := splitCourseID(in); got != want {

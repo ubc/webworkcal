@@ -6,10 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 )
-
-const defaultTimezone = "America/Vancouver"
 
 // Config holds everything read from the environment.
 type Config struct {
@@ -19,13 +16,12 @@ type Config struct {
 	DBPassword string
 	DBName     string
 	CalendarID string
-	Location   *time.Location
 }
 
 // LoadConfig reads configuration from environment variables.
 //
 // Required: DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, CALENDAR.
-// Optional: DB_PORT (default 3306), TIMEZONE (default America/Vancouver).
+// Optional: DB_PORT (default 3306).
 func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		DBHost:     getenv("DB_HOST"),
@@ -52,15 +48,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("missing required environment variables: %s", strings.Join(missing, ", "))
 	}
 
-	tz := getenv("TIMEZONE")
-	if tz == "" {
-		tz = defaultTimezone
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid TIMEZONE %q: %w", tz, err)
-	}
-	cfg.Location = loc
 	return cfg, nil
 }
 

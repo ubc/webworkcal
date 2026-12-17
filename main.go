@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"time"
-	_ "time/tzdata" // the distroless runtime image ships no zoneinfo
 )
 
 func main() {
@@ -36,13 +35,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	existing, err := ListFutureEvents(ctx, svc, cfg.CalendarID, now)
+	retry := defaultRetryer()
+	existing, err := ListFutureEvents(ctx, svc, cfg.CalendarID, now, retry)
 	if err != nil {
 		return err
 	}
 
 	plan := BuildPlan(existing, assignments)
-	if failures := Apply(ctx, svc, cfg.CalendarID, plan); failures > 0 {
+	if failures := Apply(ctx, svc, cfg.CalendarID, plan, retry); failures > 0 {
 		return fmt.Errorf("%d calendar operation(s) failed", failures)
 	}
 	fmt.Fprintln(os.Stdout, "Done.")

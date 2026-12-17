@@ -20,17 +20,11 @@ func TestLoadConfig(t *testing.T) {
 		check   func(*testing.T, Config)
 	}{
 		{"defaults", full, "", func(t *testing.T, c Config) {
-			if c.DBPort != "3306" || c.Location.String() != defaultTimezone {
+			if c.DBPort != "3306" {
 				t.Errorf("unexpected defaults: %+v", c)
 			}
 		}},
 		{"missing", map[string]string{"DB_HOST": "h"}, "CALENDAR, DB_NAME, DB_USER", nil},
-		{"bad timezone", merge(full, "TIMEZONE", "Nope/Nowhere"), "invalid TIMEZONE", nil},
-		{"custom timezone", merge(full, "TIMEZONE", "UTC"), "", func(t *testing.T, c Config) {
-			if c.Location.String() != "UTC" {
-				t.Errorf("got %v", c.Location)
-			}
-		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,12 +41,4 @@ func TestLoadConfig(t *testing.T) {
 			tc.check(t, cfg)
 		})
 	}
-}
-
-func merge(m map[string]string, k, v string) map[string]string {
-	out := map[string]string{k: v}
-	for a, b := range m {
-		out[a] = b
-	}
-	return out
 }
