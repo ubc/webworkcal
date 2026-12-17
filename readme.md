@@ -13,34 +13,41 @@ If the event is already on the calendar, the script will try to update it if the
 Requirements
 ------------
 * WeBWorK database access
-* [Google Calendar API](https://code.google.com/apis/console)
+* [Google Calendar API](https://console.cloud.google.com/) service account
 * A Google Calendar to put the events
 
 Installation
 -------------
-1. Follow the instruction on Google API site to create a service account and download the json key file. Place the file in the same directory as `updateCalendar.php`.
-1. Create a new calendar or use existing one
-1. Grant your service account read/write access to your Google calendar
-    * Go to Google calendar and select the calendar you want to share with service account
-    * Select "Share this Calendar"
-    * Add your service account email address to person text field
-    * Change the Permission Settings to "Make changes to events"
-    * Click "Add Person"
-1. Make a copy of config.ini.sample to config.ini
-1. Change the values inside config.ini
-1. Update your php.ini to add timezone so that it matches your timezone settings on the database server
-1. Load the MySQL Procedure
+1. Create a service account, enable the Calendar API, and download the JSON key file.
+1. Create a new calendar or use an existing one, and share it with the service account email with "Make changes to events" permission.
+1. Load the MySQL procedure
 
         mysql -u USERNAME -p DATABASE_NAME < assignmentDueProcedure.sql
-1. Run
+1. Build and run (Go 1.27+)
 
-        php updateCalendar.php
+        go build -o webworkcal .
+        GOOGLE_APPLICATION_CREDENTIALS=service-account.json CALENDAR=xxx DB_HOST=xxx DB_USER=webwork DB_PASSWORD=xxx DB_NAME=webwork ./webworkcal
 1. Optionally, create a cron job for automatic update.
+
+Configuration
+-------------
+All configuration is through environment variables.
+
+| Variable | Required | Default |
+|---|---|---|
+| `CALENDAR` | yes | |
+| `DB_HOST`, `DB_USER`, `DB_NAME` | yes | |
+| `DB_PASSWORD` | no | empty |
+| `DB_PORT` | no | `3306` |
+| `TIMEZONE` | no | `America/Vancouver` (the timezone of the dates stored in the database) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | yes | `/app/service-account.json` in the image |
 
 Docker
 ---------------
+The image is a static Go binary on `gcr.io/distroless/static` (about 28 MB, runs as non-root).
 ```
-docker run --rm -v service-account.json:/app/service-account.json -e CALENDAR=xxx -e DB_HOST=xxx -e DB_PORT=3306 -e DB_USER=webwork -e DB_PASSWORD=xxx -e DB_NAME=webwork webworkcal
+docker build -t webworkcal .
+docker run --rm -v $PWD/service-account.json:/app/service-account.json:ro -e CALENDAR=xxx -e DB_HOST=xxx -e DB_PORT=3306 -e DB_USER=webwork -e DB_PASSWORD=xxx -e DB_NAME=webwork webworkcal
 ```
 
 Developer Notes

@@ -1,6 +1,8 @@
-vendor
-config.ini
-service-account.json
 .git
 .gitignore
 .idea
+.worktrees
+vendor
+config.ini
+service-account.json
+*_test.go

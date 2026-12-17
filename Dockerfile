@@ -1,18 +1,12 @@
-FROM php:8.0-cli-alpine3.13
+# syntax=docker/dockerfile:1
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/webworkcal .
 
+FROM gcr.io/distroless/static-debian12:nonroot
 ENV GOOGLE_APPLICATION_CREDENTIALS=/app/service-account.json
-
-RUN docker-php-ext-install mysqli \
-     && mkdir /app \
-     && cd /app \
-     && curl -o composer-setup.php https://getcomposer.org/installer \
-     && php composer-setup.php \
-     && rm composer-setup.php
-
-WORKDIR /app
-
-ADD . /app
-
-RUN php composer.phar install
-
-CMD ["php", "updateCalendar.php"]
+COPY --from=build /out/webworkcal /app/webworkcal
+ENTRYPOINT ["/app/webworkcal"]
