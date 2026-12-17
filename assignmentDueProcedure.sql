@@ -11,7 +11,8 @@ BEGIN
   DECLARE cur CURSOR FOR SELECT table_name FROM `INFORMATION_SCHEMA`.`TABLES` as t WHERE table_schema = 'webwork' AND t.`table_name` LIKE "%_set";
   DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
 
-  DROP TABLE IF EXISTS `tmp_assignments`;
+  -- TEMPORARY, so a permanent table of the same name is never dropped
+  DROP TEMPORARY TABLE IF EXISTS `tmp_assignments`;
   CREATE TEMPORARY TABLE `tmp_assignments` (
     `course` VARCHAR(255),
     `set_id` VARCHAR(255),

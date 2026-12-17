@@ -23,6 +23,14 @@ Installation
 1. Load the MySQL procedure
 
         mysql -u USERNAME -p DATABASE_NAME < assignmentDueProcedure.sql
+
+    The script drops and recreates the procedure, and MySQL deletes a procedure's
+    privileges when it is dropped. If the sync uses a least-privilege account,
+    grant it access again after every reload, then check it works as that account:
+
+        GRANT EXECUTE ON PROCEDURE webwork.assignment_due TO 'SYNC_USER'@'%';
+        -- then, connected as SYNC_USER:
+        CALL assignment_due();
 1. Build and run (Go 1.27+)
 
         go build -o webworkcal .
