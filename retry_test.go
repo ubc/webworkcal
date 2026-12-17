@@ -66,7 +66,7 @@ func fakeRetryer(retries int) (retryer, *[]time.Duration) {
 func TestRetryerBacksOffExponentially(t *testing.T) {
 	r, delays := fakeRetryer(5)
 	calls := 0
-	err := r.do(context.Background(), func() error {
+	err := r.do(context.Background(), func(context.Context) error {
 		calls++
 		return gerr(403, "rateLimitExceeded")
 	})
@@ -90,7 +90,7 @@ func TestRetryerBacksOffExponentially(t *testing.T) {
 func TestRetryerSucceedsAfterTransientFailure(t *testing.T) {
 	r, delays := fakeRetryer(5)
 	calls := 0
-	err := r.do(context.Background(), func() error {
+	err := r.do(context.Background(), func(context.Context) error {
 		calls++
 		if calls < 3 {
 			return gerr(503)
@@ -105,7 +105,7 @@ func TestRetryerSucceedsAfterTransientFailure(t *testing.T) {
 func TestRetryerDoesNotRetryPermanentErrors(t *testing.T) {
 	r, delays := fakeRetryer(5)
 	calls := 0
-	err := r.do(context.Background(), func() error {
+	err := r.do(context.Background(), func(context.Context) error {
 		calls++
 		return gerr(404, "notFound")
 	})
@@ -119,11 +119,41 @@ func TestRetryerStopsWhenSleepIsInterrupted(t *testing.T) {
 		return context.Canceled
 	}}
 	calls := 0
-	err := r.do(context.Background(), func() error {
+	err := r.do(context.Background(), func(context.Context) error {
 		calls++
 		return gerr(503)
 	})
 	if calls != 1 || err == nil {
 		t.Errorf("err=%v calls=%d", err, calls)
+	}
+}
+
+func TestRetryerTimesOutEachAttemptAndRetries(t *testing.T) {
+	r, _ := fakeRetryer(2)
+	r.timeout = 10 * time.Millisecond
+	calls := 0
+	err := r.do(context.Background(), func(ctx context.Context) error {
+		calls++
+		<-ctx.Done() // a stalled call: only the attempt deadline ends it
+		return ctx.Err()
+	})
+	if err == nil || calls != 3 {
+		t.Errorf("a hung attempt should be cut off and retried: err=%v calls=%d", err, calls)
+	}
+}
+
+func TestRetryerStopsWhenParentContextEnds(t *testing.T) {
+	r, _ := fakeRetryer(5)
+	r.timeout = time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	err := r.do(ctx, func(c context.Context) error {
+		calls++
+		cancel()
+		<-c.Done()
+		return c.Err()
+	})
+	if err == nil || calls != 1 {
+		t.Errorf("a cancelled run must not retry: err=%v calls=%d", err, calls)
 	}
 }

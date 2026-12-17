@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"time"
 
 	"google.golang.org/api/calendar/v3"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
 
@@ -37,8 +42,8 @@ func ListFutureEvents(ctx context.Context, svc *calendar.Service, calendarID str
 		Context(ctx)
 	for {
 		var page *calendar.Events
-		err := r.do(ctx, func() (err error) {
-			page, err = call.Do()
+		err := r.do(ctx, func(c context.Context) (err error) {
+			page, err = call.Context(c).Do()
 			return err
 		})
 		if err != nil {
@@ -52,6 +57,21 @@ func ListFutureEvents(ctx context.Context, svc *calendar.Service, calendarID str
 		}
 		call.PageToken(page.NextPageToken)
 	}
+}
+
+// newEventID returns a random id in Google Calendar's allowed alphabet
+// (lowercase a-v and 0-9, 5 to 1024 characters).
+func newEventID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(fmt.Errorf("read random bytes: %w", err)) // crypto/rand does not fail on supported platforms
+	}
+	return hex.EncodeToString(b)
+}
+
+func isConflict(err error) bool {
+	var apiErr *googleapi.Error
+	return errors.As(err, &apiErr) && apiErr.Code == http.StatusConflict
 }
 
 func toCalEvent(it *calendar.Event) CalEvent {
@@ -74,8 +94,8 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 			Start:   &calendar.EventDateTime{DateTime: u.Start.Format(time.RFC3339)},
 			End:     &calendar.EventDateTime{DateTime: u.End.Format(time.RFC3339)},
 		}
-		err := r.do(ctx, func() error {
-			_, err := svc.Events.Patch(calendarID, u.EventID, patch).Context(ctx).Do()
+		err := r.do(ctx, func(c context.Context) error {
+			_, err := svc.Events.Patch(calendarID, u.EventID, patch).Context(c).Do()
 			return err
 		})
 		if err != nil {
@@ -87,8 +107,8 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 	}
 
 	for _, ev := range plan.Deletes {
-		err := r.do(ctx, func() error {
-			return svc.Events.Delete(calendarID, ev.ID).Context(ctx).Do()
+		err := r.do(ctx, func(c context.Context) error {
+			return svc.Events.Delete(calendarID, ev.ID).Context(c).Do()
 		})
 		if err != nil {
 			log.Printf("Deleting event %s failed: %v", ev.Summary, err)
@@ -100,13 +120,22 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 
 	for _, a := range plan.Inserts {
 		ev := &calendar.Event{
+			// A client-chosen id that stays the same across retries makes the
+			// insert idempotent: if an attempt was committed but its response
+			// was lost, the retry gets 409 instead of creating a second event.
+			Id:       newEventID(),
 			Summary:  a.Summary(),
 			Location: eventLocation,
 			Start:    &calendar.EventDateTime{DateTime: a.Open.Format(time.RFC3339)},
 			End:      &calendar.EventDateTime{DateTime: a.Due.Format(time.RFC3339)},
 		}
-		err := r.do(ctx, func() error {
-			_, err := svc.Events.Insert(calendarID, ev).Context(ctx).Do()
+		attempts := 0
+		err := r.do(ctx, func(c context.Context) error {
+			attempts++
+			_, err := svc.Events.Insert(calendarID, ev).Context(c).Do()
+			if attempts > 1 && isConflict(err) {
+				return nil // our own earlier attempt was committed; the id is random, so nobody else can own it
+			}
 			return err
 		})
 		if err != nil {

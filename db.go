@@ -30,7 +30,9 @@ func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignm
 	dsn.Net = "tcp"
 	dsn.Addr = net.JoinHostPort(cfg.DBHost, cfg.DBPort)
 	dsn.DBName = cfg.DBName
-	dsn.Timeout = 15 * time.Second
+	dsn.Timeout = 15 * time.Second    // connecting
+	dsn.ReadTimeout = 2 * time.Minute // a stalled query or result
+	dsn.WriteTimeout = 30 * time.Second
 	// have FROM_UNIXTIME in assignment_due() return UTC (see parseDBDate)
 	dsn.Params = map[string]string{"time_zone": "'+00:00'"}
 
