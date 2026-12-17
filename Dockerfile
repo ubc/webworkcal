@@ -1,17 +1,12 @@
-# composer.lock requires PHP >= 8.1 (monolog 3); keep this in step with
-# config.platform.php in composer.json.
-FROM php:8.3.37-cli-alpine
+# syntax=docker/dockerfile:1
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/webworkcal .
 
+FROM gcr.io/distroless/static-debian12:nonroot
 ENV GOOGLE_APPLICATION_CREDENTIALS=/app/service-account.json
-
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-
-RUN docker-php-ext-install mysqli && mkdir /app
-
-WORKDIR /app
-
-ADD . /app
-
-RUN composer install --no-dev --no-interaction --no-progress
-
-CMD ["php", "updateCalendar.php"]
+COPY --from=build /out/webworkcal /app/webworkcal
+ENTRYPOINT ["/app/webworkcal"]

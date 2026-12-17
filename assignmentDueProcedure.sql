@@ -11,7 +11,8 @@ BEGIN
   DECLARE cur CURSOR FOR SELECT table_name FROM `INFORMATION_SCHEMA`.`TABLES` as t WHERE table_schema = 'webwork' AND t.`table_name` LIKE "%_set";
   DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
 
-  DROP TABLE IF EXISTS `tmp_assignments`;
+  -- TEMPORARY, so a permanent table of the same name is never dropped
+  DROP TEMPORARY TABLE IF EXISTS `tmp_assignments`;
   CREATE TEMPORARY TABLE `tmp_assignments` (
     `course` VARCHAR(255),
     `set_id` VARCHAR(255),
@@ -21,11 +22,14 @@ BEGIN
     `student_count` int(8)
   );
   OPEN cur;
-  FETCH cur INTO tname;
-
 
   table_loop:LOOP
     FETCH cur INTO tname;
+    -- check right after the fetch: after the last row tname still holds the
+    -- previous value, which would otherwise be processed a second time
+    IF done THEN
+      LEAVE table_loop;
+    END IF;
     SET course_name = LEFT(tname, LENGTH(tname)-4);
 
     SET @query_str = concat('SELECT count(*) INTO @studentCount FROM `', course_name, '_user`');
@@ -37,10 +41,6 @@ BEGIN
     PREPARE stmt2 FROM @query_str;
     EXECUTE stmt2 USING @studentCount;
     DEALLOCATE PREPARE stmt2;
-
-    IF done THEN
-      LEAVE table_loop;
-    END IF;
   END LOOP;
 
   CLOSE cur;

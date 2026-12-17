@@ -1,8 +1,8 @@
-vendor
-config.ini
-service-account.json
 .git
 .gitignore
 .idea
-tests
-phpunit.xml
+.worktrees
+vendor
+config.ini
+service-account.json
+*_test.go
