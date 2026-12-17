@@ -48,7 +48,7 @@ func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignm
 	}
 	defer rows.Close()
 
-	byKey := map[string]Assignment{}
+	byKey := map[AssignKey]Assignment{}
 	for rows.Next() {
 		var course, setID string
 		var open, due sql.NullString

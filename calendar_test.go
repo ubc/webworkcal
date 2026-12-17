@@ -249,3 +249,68 @@ func TestApplyUpdatesAndDeletes(t *testing.T) {
 		t.Errorf("summary = %v", got)
 	}
 }
+
+func TestInsertedEventsAreMarkedAndReadBackAsManaged(t *testing.T) {
+	_, svc := newFakeCalendar(t)
+	// MATH/A-hw1 and MATH-A/hw1 have the same title but must stay distinguishable
+	open := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	plan := Plan{Inserts: []Assignment{
+		{Course: "MATH", SetID: "A-hw1", Students: 1, Open: open, Due: open.Add(time.Hour)},
+		{Course: "MATH-A", SetID: "hw1", Students: 2, Open: open, Due: open.Add(time.Hour)},
+	}}
+	if failures := Apply(context.Background(), svc, "cal", plan, instantRetryer()); failures != 0 {
+		t.Fatalf("failures = %d", failures)
+	}
+
+	events, err := ListFutureEvents(context.Background(), svc, "cal", time.Now(), instantRetryer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[AssignKey]bool{}
+	for _, e := range events {
+		if !e.Managed {
+			t.Errorf("event %q was not marked as managed", e.Summary)
+		}
+		got[AssignKey{e.Course, e.SetID}] = true
+	}
+	if !got[AssignKey{"MATH", "A-hw1"}] || !got[AssignKey{"MATH-A", "hw1"}] {
+		t.Errorf("ids did not round trip: %v", got)
+	}
+}
+
+func TestAdoptingALegacyEventMarksIt(t *testing.T) {
+	f, svc := newFakeCalendar(t)
+	f.events["legacy1"] = map[string]any{"id": "legacy1", "summary": "4-A-hw1"} // an old, unmarked event
+
+	existing, err := ListFutureEvents(context.Background(), svc, "cal", time.Now(), instantRetryer())
+	if err != nil || len(existing) != 1 || existing[0].Managed {
+		t.Fatalf("setup: %+v %v", existing, err)
+	}
+	open := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	plan := BuildPlan(existing, []Assignment{{Course: "A", SetID: "hw1", Students: 4, Open: open, Due: open.Add(time.Hour)}})
+	if failures := Apply(context.Background(), svc, "cal", plan, instantRetryer()); failures != 0 {
+		t.Fatalf("failures = %d", failures)
+	}
+
+	after, _ := ListFutureEvents(context.Background(), svc, "cal", time.Now(), instantRetryer())
+	if len(after) != 1 || !after[0].Managed || after[0].Course != "A" || after[0].SetID != "hw1" {
+		t.Errorf("legacy event was not adopted in place: %+v", after)
+	}
+	// and now a re-run is a no-op
+	if p := BuildPlan(after, []Assignment{{Course: "A", SetID: "hw1", Students: 4, Open: open, Due: open.Add(time.Hour)}}); len(p.Updates)+len(p.Deletes)+len(p.Inserts) != 0 {
+		t.Errorf("second run should change nothing: %+v", p)
+	}
+}
+
+func TestForeignEventsSurviveASync(t *testing.T) {
+	f, svc := newFakeCalendar(t)
+	f.events["mine1"] = map[string]any{"id": "mine1", "summary": "Dentist"}
+	f.events["mine2"] = map[string]any{"id": "mine2", "summary": "2-hour"}
+
+	events, _ := ListFutureEvents(context.Background(), svc, "cal", time.Now(), instantRetryer())
+	plan := BuildPlan(events, nil)
+	Apply(context.Background(), svc, "cal", plan, instantRetryer())
+	if f.count() != 2 {
+		t.Errorf("foreign events were deleted: %d left", f.count())
+	}
+}

@@ -8,6 +8,8 @@ There might be some other use cases. Please let me know if you find it useful.
 This script will create an event on the Google calendar and using student count, course name, assignment name as event summary and due date as the event start/end date. The summary looks like:
 
     STUDENT_COUNT-COURSE_NAME-ASSIGNMENT_NAME
+Events created by this tool carry a private marker (an extended property holding the course and assignment ids), and only marked events are ever changed or deleted. Other events on the same calendar are left alone, so an existing calendar can be reused. For upgrades, unmarked events titled `COUNT-COURSE-ASSIGNMENT` (the old format) are adopted and marked on the first run; stale ones among them are deleted, as before.
+
 If the event is already on the calendar, the script will try to update it if the due date or student count is different.
 
 Requirements

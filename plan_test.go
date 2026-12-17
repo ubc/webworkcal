@@ -5,48 +5,82 @@ import (
 	"time"
 )
 
-var vancouver = mustLoc("America/Vancouver")
+var (
+	open  = time.Date(2026, 2, 1, 8, 0, 0, 0, time.FixedZone("UTC-7", -7*3600))
+	due   = time.Date(2026, 2, 8, 23, 59, 0, 0, time.FixedZone("UTC-7", -7*3600))
+	later = due.Add(24 * time.Hour)
+)
 
-func mustLoc(name string) *time.Location {
-	l, err := time.LoadLocation(name)
-	if err != nil {
-		panic(err)
-	}
-	return l
+func asg(course, set string, students int, open, due time.Time) Assignment {
+	return Assignment{Course: course, SetID: set, Students: students, Open: open, Due: due}
 }
 
-func TestSplitCourseID(t *testing.T) {
-	cases := map[string]string{
-		"25-Math100-hw1":         "Math100-hw1",
-		"298-MATH_V_100_101-WW1": "MATH_V_100_101-WW1",
-		"MATH_V_100_101-WW1":     "MATH_V_100_101-WW1",
-		"Office hours":           "Office hours",
-		"Math100-hw1":            "Math100-hw1",
-		"Math-100-hw1":           "Math-100-hw1",
-		"25":                     "25",
-		"":                       "",
+// managed is an event this tool created: it carries the marker and the ids.
+func managed(id, course, set string, students int, open, due time.Time) CalEvent {
+	return CalEvent{
+		ID: id, Summary: asg(course, set, students, open, due).Summary(),
+		Start: open, End: due, Managed: true, Course: course, SetID: set,
 	}
-	for in, want := range cases {
-		if got := splitCourseID(in); got != want {
-			t.Errorf("splitCourseID(%q) = %q, want %q", in, got, want)
+}
+
+// legacy is an event from before markers existed: only the title identifies it.
+func legacy(id, summary string, open, due time.Time) CalEvent {
+	return CalEvent{ID: id, Summary: summary, Start: open, End: due}
+}
+
+func updatesByID(p Plan) map[string]Update {
+	m := map[string]Update{}
+	for _, u := range p.Updates {
+		m[u.EventID] = u
+	}
+	return m
+}
+
+func deletedIDs(p Plan) map[string]bool {
+	m := map[string]bool{}
+	for _, e := range p.Deletes {
+		m[e.ID] = true
+	}
+	return m
+}
+
+func TestLegacyRest(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"25-Math100-hw1", "Math100-hw1", true},
+		{"298-MATH_V_100_101-WW1", "MATH_V_100_101-WW1", true},
+		{"5-MATH-A-hw1", "MATH-A-hw1", true},
+		{"MATH_V_100_101-WW1", "", false}, // no count: not ours
+		{"Office hours", "", false},
+		{"2-hour", "", false}, // needs both a course and a set
+		{"25", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := legacyRest(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("legacyRest(%q) = %q,%v want %q,%v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 }
 
 func TestInWindow(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	day := 24 * time.Hour
+	d := 24 * time.Hour
 	cases := []struct {
 		name      string
 		open, due time.Time
 		want      bool
 	}{
-		{"inside", now.Add(10 * day), now.Add(20 * day), true},
-		{"opens too far out", now.Add(90 * day), now.Add(100 * day), false},
-		{"due too far out", now.Add(10 * day), now.Add(180 * day), false},
-		{"just inside", now.Add(89 * day), now.Add(179 * day), true},
-		{"opened recently", now.Add(-30 * day), now.Add(5 * day), true},
-		{"opened long ago", now.Add(-200 * day), now.Add(5 * day), false},
+		{"inside", now.Add(10 * d), now.Add(20 * d), true},
+		{"opens too far out", now.Add(90 * d), now.Add(100 * d), false},
+		{"due too far out", now.Add(10 * d), now.Add(180 * d), false},
+		{"just inside", now.Add(89 * d), now.Add(179 * d), true},
+		{"opened recently", now.Add(-30 * d), now.Add(5 * d), true},
+		{"opened long ago", now.Add(-200 * d), now.Add(5 * d), false},
 	}
 	for _, c := range cases {
 		if got := inWindow(now, c.open, c.due); got != c.want {
@@ -55,15 +89,7 @@ func TestInWindow(t *testing.T) {
 	}
 }
 
-func asg(course, set string, students int, open, due time.Time) Assignment {
-	return Assignment{Course: course, SetID: set, Students: students, Open: open, Due: due}
-}
-
-func TestBuildPlan(t *testing.T) {
-	open := time.Date(2026, 2, 1, 8, 0, 0, 0, vancouver)
-	due := time.Date(2026, 2, 8, 23, 59, 0, 0, vancouver)
-	later := due.Add(24 * time.Hour)
-
+func TestBuildPlanManagedEvents(t *testing.T) {
 	desired := []Assignment{
 		asg("A", "hw1", 10, open, due),   // unchanged
 		asg("B", "hw1", 20, open, later), // due date changed
@@ -71,64 +97,149 @@ func TestBuildPlan(t *testing.T) {
 		asg("D", "hw1", 5, open, due),    // new
 	}
 	existing := []CalEvent{
-		{ID: "1", Summary: "10-A-hw1", Start: open, End: due},
-		{ID: "2", Summary: "20-B-hw1", Start: open, End: due},
-		{ID: "3", Summary: "30-C-hw1", Start: open, End: due},
-		{ID: "4", Summary: "9-gone-hw1", Start: open, End: due},   // no longer wanted
-		{ID: "5", Summary: "10-A-hw1", Start: open, End: due},     // duplicate of 1
-		{ID: "6", Summary: "manual event", Start: open, End: due}, // foreign event
+		managed("1", "A", "hw1", 10, open, due),
+		managed("2", "B", "hw1", 20, open, due),
+		managed("3", "C", "hw1", 30, open, due),
+		managed("4", "gone", "hw1", 9, open, due), // no longer wanted
+		managed("5", "A", "hw1", 10, open, due),   // duplicate of 1
 	}
 
 	p := BuildPlan(existing, desired)
 
-	updates := map[string]Update{}
-	for _, u := range p.Updates {
-		updates[u.EventID] = u
+	ups := updatesByID(p)
+	if len(ups) != 2 {
+		t.Fatalf("want 2 updates, got %+v", p.Updates)
 	}
-	if len(updates) != 2 {
-		t.Fatalf("want 2 updates, got %d: %+v", len(updates), p.Updates)
+	if u := ups["2"]; !u.End.Equal(later) {
+		t.Errorf("event 2 end = %v, want %v", u.End, later)
 	}
-	if u := updates["2"]; !u.End.Equal(later) || u.Summary != "20-B-hw1" {
-		t.Errorf("event 2 update wrong: %+v", u)
+	if u := ups["3"]; u.Summary != "31-C-hw1" {
+		t.Errorf("event 3 summary = %q", u.Summary)
 	}
-	if u := updates["3"]; u.Summary != "31-C-hw1" {
-		t.Errorf("event 3 summary not refreshed: %+v", u)
+	del := deletedIDs(p)
+	if len(del) != 2 || !del["4"] || !del["5"] {
+		t.Errorf("want events 4 and 5 deleted, got %v", del)
 	}
-
-	deleted := map[string]bool{}
-	for _, e := range p.Deletes {
-		deleted[e.ID] = true
-	}
-	for _, id := range []string{"4", "5", "6"} {
-		if !deleted[id] {
-			t.Errorf("event %s should be deleted", id)
-		}
-	}
-	if len(deleted) != 3 {
-		t.Errorf("want 3 deletes, got %v", deleted)
-	}
-
-	if len(p.Inserts) != 1 || p.Inserts[0].Key() != "D-hw1" {
-		t.Errorf("want one insert D-hw1, got %+v", p.Inserts)
+	if len(p.Inserts) != 1 || p.Inserts[0].Course != "D" {
+		t.Errorf("want one insert for D, got %+v", p.Inserts)
 	}
 }
 
+func TestBuildPlanNeverTouchesForeignEvents(t *testing.T) {
+	existing := []CalEvent{
+		legacy("1", "manual event", open, due),
+		legacy("2", "Office hours", open, due),
+		legacy("3", "2-hour", open, due), // starts with a number, but not count-course-set
+		legacy("4", "team-sync-notes", open, due),
+		{ID: "5"}, // all-day event: no summary, no times
+	}
+	p := BuildPlan(existing, nil)
+	if len(p.Deletes) != 0 || len(p.Updates) != 0 || len(p.Inserts) != 0 {
+		t.Errorf("foreign events must be left alone: %+v", p)
+	}
+}
+
+func TestBuildPlanMarkedEventIsMatchedByIDsNotTitle(t *testing.T) {
+	// the title was edited by hand, but the marker still says what it is
+	ev := managed("1", "A", "hw1", 10, open, due)
+	ev.Summary = "my own title"
+	p := BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "hw1", 10, open, due)})
+	ups := updatesByID(p)
+	if len(p.Deletes) != 0 || len(p.Inserts) != 0 || ups["1"].Summary != "10-A-hw1" {
+		t.Errorf("want the title restored, nothing else: %+v", p)
+	}
+}
+
+func TestBuildPlanAdoptsLegacyEvents(t *testing.T) {
+	desired := []Assignment{
+		asg("A", "hw1", 10, open, due),
+		asg("B", "hw1", 20, open, later),
+	}
+	existing := []CalEvent{
+		legacy("1", "10-A-hw1", open, due),
+		legacy("2", "20-B-hw1", open, due),   // adopted and its due date fixed
+		legacy("3", "7-gone-hw1", open, due), // tool format, no assignment: stale
+		legacy("4", "10-A-hw1", open, due),   // legacy duplicate
+	}
+	p := BuildPlan(existing, desired)
+
+	ups := updatesByID(p)
+	if len(ups) != 2 {
+		t.Fatalf("want events 1 and 2 adopted, got %+v", p.Updates)
+	}
+	if u := ups["1"]; u.Course != "A" || u.SetID != "hw1" {
+		t.Errorf("event 1 not marked with its ids: %+v", u)
+	}
+	if u := ups["2"]; u.Course != "B" || !u.End.Equal(later) {
+		t.Errorf("event 2: %+v", u)
+	}
+	del := deletedIDs(p)
+	if len(del) != 2 || !del["3"] || !del["4"] {
+		t.Errorf("want stale 3 and duplicate 4 deleted, got %v", del)
+	}
+	if len(p.Inserts) != 0 {
+		t.Errorf("adoption must not create duplicates: %+v", p.Inserts)
+	}
+}
+
+func TestBuildPlanLegacyAdoptionDoesNotStealAManagedEventsAssignment(t *testing.T) {
+	// A already has a marked event, so a legacy twin is a duplicate, not a new owner
+	existing := []CalEvent{
+		managed("1", "A", "hw1", 10, open, due),
+		legacy("2", "10-A-hw1", open, due),
+	}
+	p := BuildPlan(existing, []Assignment{asg("A", "hw1", 10, open, due)})
+	if del := deletedIDs(p); len(del) != 1 || !del["2"] || len(p.Updates) != 0 {
+		t.Errorf("want only the legacy twin deleted: %+v", p)
+	}
+}
+
+// MATH/A-hw1 and MATH-A/hw1 both render as "MATH-A-hw1". They are different
+// assignments and must stay different events.
+func TestBuildPlanHyphenatedNamesDoNotCollide(t *testing.T) {
+	desired := []Assignment{
+		asg("MATH", "A-hw1", 5, open, due),
+		asg("MATH-A", "hw1", 6, open, due),
+	}
+
+	t.Run("both are inserted", func(t *testing.T) {
+		p := BuildPlan(nil, desired)
+		if len(p.Inserts) != 2 {
+			t.Errorf("want 2 inserts, got %+v", p.Inserts)
+		}
+	})
+
+	t.Run("marked events stay separate", func(t *testing.T) {
+		existing := []CalEvent{
+			managed("1", "MATH", "A-hw1", 5, open, due),
+			managed("2", "MATH-A", "hw1", 6, open, due),
+		}
+		p := BuildPlan(existing, desired)
+		if len(p.Updates)+len(p.Deletes)+len(p.Inserts) != 0 {
+			t.Errorf("want no changes, got %+v", p)
+		}
+	})
+
+	t.Run("one legacy event is adopted by one, the other is inserted", func(t *testing.T) {
+		p := BuildPlan([]CalEvent{legacy("1", "5-MATH-A-hw1", open, due)}, desired)
+		if len(p.Updates) != 1 || len(p.Inserts) != 1 || len(p.Deletes) != 0 {
+			t.Errorf("want 1 adoption + 1 insert, got %+v", p)
+		}
+	})
+}
+
 func TestBuildPlanEqualInstantsDifferentZones(t *testing.T) {
-	open := time.Date(2026, 2, 1, 8, 0, 0, 0, vancouver)
-	due := open.Add(time.Hour)
-	existing := []CalEvent{{ID: "1", Summary: "1-A-x", Start: open.UTC(), End: due.UTC()}}
-	p := BuildPlan(existing, []Assignment{asg("A", "x", 1, open, due)})
+	ev := managed("1", "A", "x", 1, open.UTC(), due.UTC())
+	p := BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "x", 1, open, due)})
 	if len(p.Updates)+len(p.Deletes)+len(p.Inserts) != 0 {
 		t.Errorf("same instants in another zone should be a no-op: %+v", p)
 	}
 }
 
-func TestBuildPlanAllDayEventIsRewritten(t *testing.T) {
-	open := time.Date(2026, 2, 1, 8, 0, 0, 0, vancouver)
-	due := open.Add(time.Hour)
-	// all-day events have no dateTime, so Start/End are zero
-	existing := []CalEvent{{ID: "1", Summary: "1-A-x"}}
-	p := BuildPlan(existing, []Assignment{asg("A", "x", 1, open, due)})
+func TestBuildPlanManagedAllDayEventIsRewritten(t *testing.T) {
+	// someone turned a managed event into an all-day event: no dateTime to compare
+	ev := CalEvent{ID: "1", Summary: "1-A-x", Managed: true, Course: "A", SetID: "x"}
+	p := BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "x", 1, open, due)})
 	if len(p.Updates) != 1 {
 		t.Errorf("want 1 update, got %+v", p)
 	}

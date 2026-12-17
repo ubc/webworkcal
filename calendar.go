@@ -18,7 +18,19 @@ import (
 const (
 	eventLocation = "UBC WeBWorK"
 	listPageSize  = 250
+
+	// Private extended properties: invisible in the calendar UI and not copied
+	// to guests. They tell the tool's own events apart from anyone else's.
+	propMarker = "webworkcal"
+	propCourse = "webworkcal_course"
+	propSet    = "webworkcal_set"
 )
+
+func markerProps(course, setID string) *calendar.EventExtendedProperties {
+	return &calendar.EventExtendedProperties{Private: map[string]string{
+		propMarker: "1", propCourse: course, propSet: setID,
+	}}
+}
 
 // NewCalendarService authenticates with Application Default Credentials
 // (GOOGLE_APPLICATION_CREDENTIALS) and returns a Calendar client.
@@ -76,6 +88,10 @@ func isConflict(err error) bool {
 
 func toCalEvent(it *calendar.Event) CalEvent {
 	ev := CalEvent{ID: it.Id, Summary: it.Summary}
+	if p := it.ExtendedProperties; p != nil && p.Private[propMarker] == "1" {
+		ev.Managed = true
+		ev.Course, ev.SetID = p.Private[propCourse], p.Private[propSet]
+	}
 	if it.Start != nil {
 		ev.Start, _ = time.Parse(time.RFC3339, it.Start.DateTime)
 	}
@@ -90,9 +106,10 @@ func toCalEvent(it *calendar.Event) CalEvent {
 func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan Plan, r retryer) (failures int) {
 	for _, u := range plan.Updates {
 		patch := &calendar.Event{
-			Summary: u.Summary,
-			Start:   &calendar.EventDateTime{DateTime: u.Start.Format(time.RFC3339)},
-			End:     &calendar.EventDateTime{DateTime: u.End.Format(time.RFC3339)},
+			Summary:            u.Summary,
+			ExtendedProperties: markerProps(u.Course, u.SetID),
+			Start:              &calendar.EventDateTime{DateTime: u.Start.Format(time.RFC3339)},
+			End:                &calendar.EventDateTime{DateTime: u.End.Format(time.RFC3339)},
 		}
 		err := r.do(ctx, func(c context.Context) error {
 			_, err := svc.Events.Patch(calendarID, u.EventID, patch).Context(c).Do()
@@ -123,11 +140,12 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 			// A client-chosen id that stays the same across retries makes the
 			// insert idempotent: if an attempt was committed but its response
 			// was lost, the retry gets 409 instead of creating a second event.
-			Id:       newEventID(),
-			Summary:  a.Summary(),
-			Location: eventLocation,
-			Start:    &calendar.EventDateTime{DateTime: a.Open.Format(time.RFC3339)},
-			End:      &calendar.EventDateTime{DateTime: a.Due.Format(time.RFC3339)},
+			Id:                 newEventID(),
+			Summary:            a.Summary(),
+			Location:           eventLocation,
+			ExtendedProperties: markerProps(a.Course, a.SetID),
+			Start:              &calendar.EventDateTime{DateTime: a.Open.Format(time.RFC3339)},
+			End:                &calendar.EventDateTime{DateTime: a.Due.Format(time.RFC3339)},
 		}
 		attempts := 0
 		err := r.do(ctx, func(c context.Context) error {
@@ -139,11 +157,11 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 			return err
 		})
 		if err != nil {
-			log.Printf("Adding event %s failed: %v", a.Key(), err)
+			log.Printf("Adding event %s failed: %v", a.Label(), err)
 			failures++
 			continue
 		}
-		fmt.Printf("Event %s has been added!\n", a.Key())
+		fmt.Printf("Event %s has been added!\n", a.Label())
 	}
 	return failures
 }
