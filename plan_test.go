@@ -21,7 +21,7 @@ func managed(id, course, set string, students int, open, due time.Time) CalEvent
 	a := asg(course, set, students, open, due)
 	return CalEvent{
 		ID: id, Summary: a.Summary(), Description: a.Description(),
-		Start: a.Start(), End: a.End(), Managed: true, Course: course, SetID: set,
+		ColorID: a.ColorID(), Start: a.Start(), End: a.End(), Managed: true, Course: course, SetID: set,
 	}
 }
 
@@ -85,6 +85,37 @@ func TestInWindow(t *testing.T) {
 		if got := inWindow(now, c.due); got != c.want {
 			t.Errorf("%s: inWindow = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestColorBySize(t *testing.T) {
+	cases := []struct {
+		students int
+		want     string
+	}{
+		{0, colorSmall}, {99, colorSmall},
+		{100, colorMedium}, {199, colorMedium},
+		{200, colorLarge}, {399, colorLarge},
+		{400, colorHuge}, {902, colorHuge},
+	}
+	for _, c := range cases {
+		if got := asg("A", "hw1", c.students, open, due).ColorID(); got != c.want {
+			t.Errorf("%d students: colour %q, want %q", c.students, got, c.want)
+		}
+	}
+}
+
+func TestColorFollowsClassSize(t *testing.T) {
+	ev := managed("1", "A", "hw1", 150, open, due) // medium
+	p := BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "hw1", 450, open, due)})
+	u, ok := updatesByID(p)["1"]
+	if !ok || u.ColorID != colorHuge {
+		t.Errorf("a class that grew into a bigger band must be recoloured: %+v", p.Updates)
+	}
+	// same band, different count: only the title changes, the colour is kept
+	p = BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "hw1", 151, open, due)})
+	if u := updatesByID(p)["1"]; u.ColorID != colorMedium {
+		t.Errorf("colour = %q, want %q", u.ColorID, colorMedium)
 	}
 }
 

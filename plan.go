@@ -16,6 +16,13 @@ const (
 	// time, so an assignment shows on its due day only and a 23:59 deadline does
 	// not spill into the next day. The open date goes in the description.
 	markerLength = 30 * time.Minute
+
+	// Google Calendar event colours (colorId), by class size, so the busiest
+	// due dates stand out when picking a maintenance window.
+	colorSmall  = "2"  // sage:      under 100 students
+	colorMedium = "5"  // banana:    100-199
+	colorLarge  = "6"  // tangerine: 200-399
+	colorHuge   = "11" // tomato:    400 or more
 )
 
 // AssignKey identifies an assignment. Course and set are kept apart: both may
@@ -38,6 +45,19 @@ func (a Assignment) Key() AssignKey { return AssignKey{a.Course, a.SetID} }
 
 // Label is the display form of the key: COURSE_NAME-ASSIGNMENT_NAME.
 func (a Assignment) Label() string { return a.Course + "-" + a.SetID }
+
+// ColorID is the calendar colour for the class size.
+func (a Assignment) ColorID() string {
+	switch {
+	case a.Students >= 400:
+		return colorHuge
+	case a.Students >= 200:
+		return colorLarge
+	case a.Students >= 100:
+		return colorMedium
+	}
+	return colorSmall
+}
 
 // Start and End are the calendar event's window: a short marker ending at the due time.
 func (a Assignment) Start() time.Time { return a.Due.Add(-markerLength) }
@@ -71,6 +91,7 @@ type CalEvent struct {
 	ID          string
 	Summary     string
 	Description string
+	ColorID     string
 	Start       time.Time
 	End         time.Time
 
@@ -88,6 +109,7 @@ type Update struct {
 	EventID     string
 	Summary     string
 	Description string
+	ColorID     string
 	Start       time.Time
 	End         time.Time
 	Course      string
@@ -155,10 +177,10 @@ func BuildPlan(existing []CalEvent, desired []Assignment) Plan {
 	var plan Plan
 	matched := make(map[AssignKey]bool, len(desired))
 	update := func(ev CalEvent, a Assignment, force bool) {
-		if force || ev.Summary != a.Summary() || ev.Description != a.Description() ||
+		if force || ev.Summary != a.Summary() || ev.Description != a.Description() || ev.ColorID != a.ColorID() ||
 			!ev.Start.Equal(a.Start()) || !ev.End.Equal(a.End()) {
 			plan.Updates = append(plan.Updates, Update{
-				EventID: ev.ID, Summary: a.Summary(), Description: a.Description(),
+				EventID: ev.ID, Summary: a.Summary(), Description: a.Description(), ColorID: a.ColorID(),
 				Start: a.Start(), End: a.End(), Course: a.Course, SetID: a.SetID,
 			})
 		}

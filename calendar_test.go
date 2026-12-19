@@ -228,7 +228,7 @@ func TestListFuturePagesAreNotDuplicatedByARetry(t *testing.T) {
 
 func TestInsertWritesDueMarkerAndDescription(t *testing.T) {
 	_, svc := newFakeCalendar(t)
-	a := asg("A", "hw1", 3, open, due)
+	a := asg("A", "hw1", 250, open, due)
 	Apply(context.Background(), svc, "cal", Plan{Inserts: []Assignment{a}}, instantRetryer())
 
 	events, err := ListFutureEvents(context.Background(), svc, "cal", time.Time{}, instantRetryer())
@@ -236,6 +236,9 @@ func TestInsertWritesDueMarkerAndDescription(t *testing.T) {
 		t.Fatalf("setup: %v %v", events, err)
 	}
 	e := events[0]
+	if e.ColorID != a.ColorID() {
+		t.Errorf("colour = %q, want %q", e.ColorID, a.ColorID())
+	}
 	if !e.Start.Equal(a.Start()) || !e.End.Equal(due) || e.Description != a.Description() {
 		t.Errorf("stored %v-%v %q, want %v-%v %q", e.Start, e.End, e.Description, a.Start(), due, a.Description())
 	}
