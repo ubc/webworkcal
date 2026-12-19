@@ -5,7 +5,7 @@ A simple script to grab the future assignments and due dates to put them on to G
 Sometimes the administrator would like to know when the assignments will due and how many students in the class. So that the administrator can prepare the server for the high load.
 There might be some other use cases. Please let me know if you find it useful.
 
-This script will create an event on the Google calendar and using student count, course name, assignment name as event summary and due date as the event start/end date. The summary looks like:
+This script will create an event on the Google calendar and using student count, course name, assignment name as event summary and the due date as the event time. Each event is a 30-minute marker that ends at the due time, so an assignment shows on its due day only; the description gives the open and due dates (America/Vancouver). Assignments due within 180 days are listed. The summary looks like:
 
     STUDENT_COUNT-COURSE_NAME-ASSIGNMENT_NAME
 Events created by this tool carry a private marker (an extended property holding the course and assignment ids), and only marked events are ever changed or deleted. Other events on the same calendar are left alone, so an existing calendar can be reused. For upgrades, unmarked events titled `COUNT-COURSE-ASSIGNMENT` (the old format) are adopted and marked on the first run; stale ones among them are deleted, as before.

@@ -66,7 +66,7 @@ func FetchAssignments(ctx context.Context, cfg Config, now time.Time) ([]Assignm
 			log.Printf("Warning: invalid open (%s) or due (%s) date. Skipped %s assignment.", open.String, due.String, setID)
 			continue
 		}
-		if !inWindow(now, openT, dueT) {
+		if !inWindow(now, dueT) {
 			continue
 		}
 		a := Assignment{Course: course, SetID: setID, Students: students, Open: openT, Due: dueT}

@@ -5,12 +5,17 @@ import (
 	"regexp"
 	"sort"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo
 )
 
 const (
-	maxOpenAheadDays = 90  // ignore assignments opening further away than this
-	maxDueAheadDays  = 180 // ignore assignments due further away than this
-	day              = 24 * time.Hour
+	maxDueAheadDays = 180 // ignore assignments due further away than this
+	day             = 24 * time.Hour
+
+	// markerLength is how long each calendar event is. The event ends at the due
+	// time, so an assignment shows on its due day only and a 23:59 deadline does
+	// not spill into the next day. The open date goes in the description.
+	markerLength = 30 * time.Minute
 )
 
 // AssignKey identifies an assignment. Course and set are kept apart: both may
@@ -34,6 +39,28 @@ func (a Assignment) Key() AssignKey { return AssignKey{a.Course, a.SetID} }
 // Label is the display form of the key: COURSE_NAME-ASSIGNMENT_NAME.
 func (a Assignment) Label() string { return a.Course + "-" + a.SetID }
 
+// Start and End are the calendar event's window: a short marker ending at the due time.
+func (a Assignment) Start() time.Time { return a.Due.Add(-markerLength) }
+func (a Assignment) End() time.Time   { return a.Due }
+
+// descriptionZone is the zone the description is written in: where the maintenance
+// windows are planned, whatever zone the pod runs in.
+var descriptionZone = mustLoadZone("America/Vancouver")
+
+func mustLoadZone(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
+// Description tells people when the assignment opens; the event itself only marks the due time.
+func (a Assignment) Description() string {
+	const layout = "2006-01-02 15:04 MST"
+	return fmt.Sprintf("Opens %s; due %s", a.Open.In(descriptionZone).Format(layout), a.Due.In(descriptionZone).Format(layout))
+}
+
 // Summary is the calendar event title: STUDENT_COUNT-COURSE_NAME-ASSIGNMENT_NAME.
 // It is for people; matching uses the ids stored on the event.
 func (a Assignment) Summary() string { return fmt.Sprintf("%d-%s", a.Students, a.Label()) }
@@ -41,10 +68,11 @@ func (a Assignment) Summary() string { return fmt.Sprintf("%d-%s", a.Students, a
 // CalEvent is the subset of a Google Calendar event the planner cares about.
 // Start/End are zero for events without a dateTime (e.g. all-day events).
 type CalEvent struct {
-	ID      string
-	Summary string
-	Start   time.Time
-	End     time.Time
+	ID          string
+	Summary     string
+	Description string
+	Start       time.Time
+	End         time.Time
 
 	// Managed is true for events this tool created: they carry a private marker
 	// and the exact course and set. Everything else on the calendar belongs to
@@ -57,12 +85,13 @@ type CalEvent struct {
 // Update changes an existing event to match an assignment, and marks it as
 // managed so that it is matched by ids from now on.
 type Update struct {
-	EventID string
-	Summary string
-	Start   time.Time
-	End     time.Time
-	Course  string
-	SetID   string
+	EventID     string
+	Summary     string
+	Description string
+	Start       time.Time
+	End         time.Time
+	Course      string
+	SetID       string
 }
 
 // Plan is the set of calendar changes needed to match the database.
@@ -85,10 +114,10 @@ func legacyRest(summary string) (string, bool) {
 	return m[1], true
 }
 
-// inWindow reports whether an assignment is close enough to now to be listed.
-// Distances are absolute whole days, matching the original PHP behaviour.
-func inWindow(now, open, due time.Time) bool {
-	return wholeDays(now, open) < maxOpenAheadDays && wholeDays(now, due) < maxDueAheadDays
+// inWindow reports whether an assignment is due close enough to now to be listed.
+// The distance is in absolute whole days, as in the original PHP.
+func inWindow(now, due time.Time) bool {
+	return wholeDays(now, due) < maxDueAheadDays
 }
 
 func wholeDays(a, b time.Time) int {
@@ -126,10 +155,11 @@ func BuildPlan(existing []CalEvent, desired []Assignment) Plan {
 	var plan Plan
 	matched := make(map[AssignKey]bool, len(desired))
 	update := func(ev CalEvent, a Assignment, force bool) {
-		if force || ev.Summary != a.Summary() || !ev.Start.Equal(a.Open) || !ev.End.Equal(a.Due) {
+		if force || ev.Summary != a.Summary() || ev.Description != a.Description() ||
+			!ev.Start.Equal(a.Start()) || !ev.End.Equal(a.End()) {
 			plan.Updates = append(plan.Updates, Update{
-				EventID: ev.ID, Summary: a.Summary(), Start: a.Open, End: a.Due,
-				Course: a.Course, SetID: a.SetID,
+				EventID: ev.ID, Summary: a.Summary(), Description: a.Description(),
+				Start: a.Start(), End: a.End(), Course: a.Course, SetID: a.SetID,
 			})
 		}
 	}
