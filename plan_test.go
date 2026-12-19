@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,9 +18,10 @@ func asg(course, set string, students int, open, due time.Time) Assignment {
 
 // managed is an event this tool created: it carries the marker and the ids.
 func managed(id, course, set string, students int, open, due time.Time) CalEvent {
+	a := asg(course, set, students, open, due)
 	return CalEvent{
-		ID: id, Summary: asg(course, set, students, open, due).Summary(),
-		Start: open, End: due, Managed: true, Course: course, SetID: set,
+		ID: id, Summary: a.Summary(), Description: a.Description(),
+		Start: a.Start(), End: a.End(), Managed: true, Course: course, SetID: set,
 	}
 }
 
@@ -71,21 +73,63 @@ func TestInWindow(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	d := 24 * time.Hour
 	cases := []struct {
-		name      string
-		open, due time.Time
-		want      bool
+		name string
+		due  time.Time
+		want bool
 	}{
-		{"inside", now.Add(10 * d), now.Add(20 * d), true},
-		{"opens too far out", now.Add(90 * d), now.Add(100 * d), false},
-		{"due too far out", now.Add(10 * d), now.Add(180 * d), false},
-		{"just inside", now.Add(89 * d), now.Add(179 * d), true},
-		{"opened recently", now.Add(-30 * d), now.Add(5 * d), true},
-		{"opened long ago", now.Add(-200 * d), now.Add(5 * d), false},
+		{"inside", now.Add(20 * d), true},
+		{"due too far out", now.Add(180 * d), false},
+		{"just inside", now.Add(179 * d), true},
 	}
 	for _, c := range cases {
-		if got := inWindow(now, c.open, c.due); got != c.want {
+		if got := inWindow(now, c.due); got != c.want {
 			t.Errorf("%s: inWindow = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestMarkerWindowEndsAtDueTime(t *testing.T) {
+	a := asg("A", "hw1", 3, open, due)
+	if !a.End().Equal(due) {
+		t.Errorf("End = %v, want the due time %v", a.End(), due)
+	}
+	if got := a.End().Sub(a.Start()); got != markerLength {
+		t.Errorf("marker length = %v, want %v", got, markerLength)
+	}
+	// a 23:59 deadline must stay on its own day
+	if a.Start().Day() != due.Day() {
+		t.Errorf("marker starts on day %d, want %d", a.Start().Day(), due.Day())
+	}
+}
+
+func TestDescriptionCarriesOpenAndDue(t *testing.T) {
+	d := asg("A", "hw1", 3, open, due).Description()
+	for _, want := range []string{"Opens 2026-02-01 07:00 PST", "due 2026-02-08 22:59 PST"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("description %q lacks %q", d, want)
+		}
+	}
+}
+
+func TestLongSpanEventIsShortenedOnce(t *testing.T) {
+	a := asg("A", "hw1", 10, open, due)
+	long := managed("1", "A", "hw1", 10, open, due)
+	long.Start, long.End, long.Description = open, due, "" // what the old tool wrote
+	p := BuildPlan([]CalEvent{long}, []Assignment{a})
+	u, ok := updatesByID(p)["1"]
+	if !ok || !u.Start.Equal(a.Start()) || !u.End.Equal(due) || u.Description != a.Description() {
+		t.Fatalf("want the event shortened with a description, got %+v", p.Updates)
+	}
+	if p := BuildPlan([]CalEvent{managed("1", "A", "hw1", 10, open, due)}, []Assignment{a}); len(p.Updates) != 0 {
+		t.Errorf("a marker already in place must be left alone: %+v", p.Updates)
+	}
+}
+
+func TestOpenDateChangeUpdatesDescription(t *testing.T) {
+	ev := managed("1", "A", "hw1", 10, open, due)
+	p := BuildPlan([]CalEvent{ev}, []Assignment{asg("A", "hw1", 10, open.Add(-24*time.Hour), due)})
+	if len(p.Updates) != 1 {
+		t.Errorf("a new open date must refresh the description: %+v", p.Updates)
 	}
 }
 
