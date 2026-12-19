@@ -87,7 +87,7 @@ func isConflict(err error) bool {
 }
 
 func toCalEvent(it *calendar.Event) CalEvent {
-	ev := CalEvent{ID: it.Id, Summary: it.Summary, Description: it.Description}
+	ev := CalEvent{ID: it.Id, Summary: it.Summary, Description: it.Description, ColorID: it.ColorId}
 	if p := it.ExtendedProperties; p != nil && p.Private[propMarker] == "1" {
 		ev.Managed = true
 		ev.Course, ev.SetID = p.Private[propCourse], p.Private[propSet]
@@ -108,6 +108,7 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 		patch := &calendar.Event{
 			Summary:            u.Summary,
 			Description:        u.Description,
+			ColorId:            u.ColorID,
 			ExtendedProperties: markerProps(u.Course, u.SetID),
 			Start:              &calendar.EventDateTime{DateTime: u.Start.Format(time.RFC3339)},
 			End:                &calendar.EventDateTime{DateTime: u.End.Format(time.RFC3339)},
@@ -144,6 +145,7 @@ func Apply(ctx context.Context, svc *calendar.Service, calendarID string, plan P
 			Id:                 newEventID(),
 			Summary:            a.Summary(),
 			Description:        a.Description(),
+			ColorId:            a.ColorID(),
 			Location:           eventLocation,
 			ExtendedProperties: markerProps(a.Course, a.SetID),
 			Start:              &calendar.EventDateTime{DateTime: a.Start().Format(time.RFC3339)},
